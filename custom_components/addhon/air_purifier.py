@@ -54,6 +54,10 @@ AP_PRESET_TO_MODE = {preset: raw for raw, preset in AP_MODE_TO_PRESET.items()}
 # control that did the opposite of what it said: asking for 100% sent raw 0 and
 # switched the panel off.
 AP_LIGHT_TO_OPTION = {"0": "off", "1": "low", "2": "high"}
+
+AP_HUMIDIFICATION_OPTIONS = ("off", "low", "mid", "high")
+AP_OPTION_TO_HUMIDIFICATION = {"off": "0", "low": "1", "mid": "2", "high": "3"}
+AP_HUMIDIFICATION_TO_OPTION = {v: k for k, v in AP_OPTION_TO_HUMIDIFICATION.items()}
 AP_OPTION_TO_LIGHT = {option: raw for raw, option in AP_LIGHT_TO_OPTION.items()}
 
 # Display order of the offered positions, dimmest first. Independent of the raw
@@ -105,6 +109,7 @@ _LIGHT_PARAM = "lightStatus"
 _LOCK_PARAM = "lockStatus"
 _TONE_PARAM = "touchToneStatus"
 _AROMA_PARAM = "aromaStatus"
+_HUMIDIFICATION_PARAM = "humidificationStatus"
 _AROMA_TIME_ON_PARAM = "aromaTimeOn"
 _AROMA_TIME_OFF_PARAM = "aromaTimeOff"
 _MODE_PARAM = "machMode"
@@ -134,6 +139,7 @@ AP_ENTITY_PARAMS = frozenset(
         _AROMA_PARAM,
         _AROMA_TIME_ON_PARAM,
         _AROMA_TIME_OFF_PARAM,
+        _HUMIDIFICATION_PARAM,
     }
 )
 
@@ -334,6 +340,7 @@ class AirPurifierCapabilities:
     lock_values: frozenset[str]
     tone_values: frozenset[str]
     aroma_values: frozenset[str]
+    humidification_range: _Range | None
     aroma_time_on: _Range | None
     aroma_time_off: _Range | None
     has_power_state: bool
@@ -378,6 +385,11 @@ class AirPurifierCapabilities:
     @property
     def supports_aroma(self) -> bool:
         return bool(self.aroma_values)
+
+    @property
+    def supports_humidification(self) -> bool:
+        r = self.humidification_range
+        return r is not None and r[0] <= 0 and r[1] >= 3
 
     @property
     def supports_custom_aroma(self) -> bool:
@@ -465,6 +477,7 @@ def discover_capabilities(appliance: Any, attributes: Any) -> AirPurifierCapabil
         lock_values=_writable_values(settings, _LOCK_PARAM),
         tone_values=_writable_values(settings, _TONE_PARAM),
         aroma_values=_writable_values(settings, _AROMA_PARAM),
+        humidification_range=_writable_range(settings, _HUMIDIFICATION_PARAM),
         aroma_time_on=_writable_range(settings, _AROMA_TIME_ON_PARAM),
         aroma_time_off=_writable_range(settings, _AROMA_TIME_OFF_PARAM),
         has_power_state=_attr_value(attributes, _POWER_ATTR) is not None,
@@ -548,6 +561,10 @@ def ap_patch(
             _require(capabilities.supports_lock, action)
             raw = _checked_value(value, capabilities.lock_values, action)
             return _settings_patch(capabilities, {_LOCK_PARAM: raw}, action)
+        case "set_humidification":
+            _require(capabilities.supports_humidification, action)
+            raw = _checked_time(value, capabilities.humidification_range, _HUMIDIFICATION_PARAM)
+            return _settings_patch(capabilities, {_HUMIDIFICATION_PARAM: raw}, action)
         case "set_tone":
             _require(capabilities.supports_tone, action)
             raw = _checked_value(value, capabilities.tone_values, action)

@@ -25,6 +25,9 @@ from .air_purifier import (
     AP_LIGHT_TO_OPTION,
     AP_OPTION_TO_AROMA,
     AP_OPTION_TO_LIGHT,
+    AP_HUMIDIFICATION_OPTIONS,
+    AP_HUMIDIFICATION_TO_OPTION,
+    AP_OPTION_TO_HUMIDIFICATION,
     AirPurifierCapabilities,
     ap_patch,
     discover_capabilities,
@@ -118,6 +121,7 @@ from .wine_cellar import (
 )
 
 # Air purifier aroma: the state attribute and the two custom-timing parameters.
+_HUMIDIFICATION_ATTR = "humidificationStatus"
 _AROMA_ATTR = "aromaStatus"
 _AROMA_TIME_ON_ATTR = "aromaTimeOn"
 _AROMA_TIME_OFF_ATTR = "aromaTimeOff"
@@ -561,6 +565,9 @@ async def async_setup_entry(
                     sorted(capabilities.light_values),
                     reports_attribute(attributes, _LIGHT_ATTR),
                 )
+            if capabilities.supports_humidification and reports_attribute(attributes, _HUMIDIFICATION_ATTR):
+                entities.append(HonAirPurifierHumidificationSelect(coordinator, appliance_id, capabilities, client))
+                _LOGGER.info("Added AP humidification select: id=%s", redact_id(appliance_id))
             continue
         if app_type in (APPLIANCE_IH, APPLIANCE_HOB):
             # The hob's only writable control (#84.1). Capability-gated on the live
@@ -2203,6 +2210,90 @@ class HonAirPurifierPanelLightSelect(HonBaseEntity, SelectEntity):
         except Exception as err:
             _LOGGER.error(
                 "AP panel light select: %s failed: %s", option, err, exc_info=True
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+
+class HonAirPurifierHumidificationSelect(HonBaseEntity, SelectEntity):
+    """Air purifier humidification: off/low/mid/high (humidificationStatus 0-3)."""
+
+    _attr_translation_key = "humidification"
+    _attr_icon = "mdi:air-humidifier"
+
+    def __init__(
+        self,
+        coordinator,
+        appliance_id: str,
+        capabilities: AirPurifierCapabilities,
+        client=None,
+    ) -> None:
+        super().__init__(coordinator, appliance_id, client)
+        self._capabilities = capabilities
+        self._attr_unique_id = f"{appliance_id}_humidification"
+        # Fixed at construction from the LIVE schema, in the canonical order. A
+        # later shadow value outside this set must never add or drop a position.
+        self._attr_options = [
+            option
+            for option in AP_HUMIDIFICATION_OPTIONS
+        ]
+        _LOGGER.debug(
+            "Select debug: init AP humidification id=%s options=%s",
+            redact_id(appliance_id),
+            self._attr_options,
+        )
+
+    @property
+    def current_option(self) -> str | None:
+        """The live position, or None for a raw value that is not one offered.
+
+        An undeclared reading reads as unknown rather than being folded onto a
+        neighbouring position, which would show the user a level the panel is not
+        at.
+        """
+        raw = self._get_attr(_HUMIDIFICATION_ATTR)
+        if raw is None:
+            return None
+        option = AP_HUMIDIFICATION_TO_OPTION.get(raw_text(raw))
+        return option if option in self._attr_options else None
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self._attr_options:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_setpoint",
+                translation_placeholders={
+                    "value": option,
+                    "allowed": ", ".join(self._attr_options),
+                },
+            )
+        appliance = self._appliance
+        client = self._hon_client
+        if not appliance or not client:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="appliance_or_client_unavailable",
+            )
+        raw = AP_OPTION_TO_HUMIDIFICATION[option]
+        try:
+            # Built INSIDE the try so a value the live schema rejects surfaces as
+            # the same localized command error as a transport failure.
+            patch = ap_patch("set_humidification", self._capabilities, value=raw)
+            _LOGGER.info(
+                "Select: AP humidification -> %s id=%s",
+                option,
+                redact_id(self._appliance_id),
+            )
+            await async_dispatch_patch(self.hass, client, appliance, patch)
+            await self._async_request_command_refresh()
+        except HomeAssistantError:
+            raise
+        except Exception as err:
+            _LOGGER.error(
+                "AP humidification select: %s failed: %s", option, err, exc_info=True
             )
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

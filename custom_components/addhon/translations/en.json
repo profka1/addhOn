@@ -1239,6 +1239,15 @@
           "high": "High"
         }
       },
+      "humidification": {
+        "name": "Humidification",
+        "state": {
+          "off": "Off",
+          "low": "Low",
+          "mid": "Medium",
+          "high": "High"
+        }
+      },
       "ref_program": {
         "name": "Program",
         "state": {
